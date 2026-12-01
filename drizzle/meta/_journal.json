@@ -1,0 +1,27 @@
+{
+  "version": "7",
+  "dialect": "sqlite",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "6",
+      "when": 1796084067614,
+      "tag": "0000_workforce",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "6",
+      "when": 1796131602907,
+      "tag": "0001_attendance_requests",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1796133592235,
+      "tag": "0002_revenue_tracking",
+      "breakpoints": true
+    }
+  ]
+}
