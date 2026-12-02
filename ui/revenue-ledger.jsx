@@ -210,11 +210,13 @@ function Entry({ row, shifts, changed, close }) {
     </Dialog>
   );
 }
-function Review({ row: r, close, changed, tick }) {
+function Review({ row: r, initialAction, close, changed, tick }) {
   const audit = useRead('revenue/' + r.id + '/audit', tick),
     a = useAction(),
     [shot, setShot] = useState(false),
-    [action, setAction] = useState(r.status === 'pending' ? 'approve' : 'note');
+    [action, setAction] = useState(
+      initialAction || (r.status === 'pending' ? 'approve' : 'note'),
+    );
   const save = (e) => {
     e.preventDefault();
     const form = Object.fromEntries(new FormData(e.currentTarget));
@@ -224,7 +226,13 @@ function Review({ row: r, close, changed, tick }) {
         revision: r.revision,
         action,
       });
-      await changed('Revenue review saved');
+      await changed(
+        action === 'reject'
+          ? 'Revenue denied'
+          : action === 'approve'
+            ? 'Revenue approved'
+            : 'Revenue review saved',
+      );
       close();
     });
   };
@@ -246,21 +254,26 @@ function Review({ row: r, close, changed, tick }) {
         <FileImage size={16} /> Open screenshot
       </button>
       <form onSubmit={save}>
-        <Field label="Review action">
-          <select value={action} onChange={(e) => setAction(e.target.value)}>
-            {Object.entries({
-              ...(r.status === 'pending'
-                ? { approve: 'Approve revenue', reject: 'Reject submission' }
-                : { reopen: 'Reopen for employee edits' }),
-              correct: 'Correct amount',
-              note: 'Add internal note',
-            }).map(([k, v]) => (
-              <option key={k} value={k}>
-                {v}
-              </option>
-            ))}
-          </select>
-        </Field>
+        <fieldset className="revenue-review-actions" disabled={a.busy}>
+          <legend>Review action</legend>
+          {Object.entries({
+            ...(r.status === 'pending'
+              ? { approve: 'Approve', reject: 'Deny' }
+              : { reopen: 'Reopen for employee edits' }),
+            correct: 'Correct amount',
+            note: 'Add internal note',
+          }).map(([key, label]) => (
+            <button
+              type="button"
+              key={key}
+              className={key === 'reject' ? 'danger' : ''}
+              aria-pressed={action === key}
+              onClick={() => setAction(key)}
+            >
+              {label}
+            </button>
+          ))}
+        </fieldset>
         {['approve', 'correct', 'reject'].includes(action) && (
           <Field label="Revenue amount (USD)">
             <input
@@ -275,7 +288,7 @@ function Review({ row: r, close, changed, tick }) {
           </Field>
         )}
         {action === 'reject' && (
-          <Field label="Explanation for employee">
+          <Field label="Reason for denial (shared with employee)">
             <textarea required name="reason" maxLength={1400} />
           </Field>
         )}
@@ -284,8 +297,15 @@ function Review({ row: r, close, changed, tick }) {
         </Field>
         <ErrorMsg>{a.err}</ErrorMsg>
         <div className="formfoot">
-          <button className="primary" disabled={a.busy}>
-            Save review
+          <button
+            className={action === 'reject' ? 'danger' : 'primary'}
+            disabled={a.busy}
+          >
+            {action === 'reject'
+              ? 'Confirm denial'
+              : action === 'approve'
+                ? 'Confirm approval'
+                : 'Save review'}
           </button>
         </div>
       </form>
@@ -350,7 +370,9 @@ export function RevenueLedger(p) {
     [review, setReview] = useState(null),
     [shot, show] = useState(null);
   const params = new URLSearchParams(Object.entries(f).filter(([, v]) => v)),
-    { data, error } = useRead('revenue?' + params, p.tick);
+    { data, error } = useRead('revenue?' + params, p.tick, {
+      liveRevenue: true,
+    });
   return (
     <>
       {admin && (
@@ -433,7 +455,37 @@ export function RevenueLedger(p) {
                         </td>
                         <td>
                           {admin ? (
-                            <button onClick={() => setReview(r)}>Review</button>
+                            <div className="actions revenue-row-actions">
+                              {r.status === 'pending' && (
+                                <>
+                                  <button
+                                    className="primary"
+                                    onClick={() =>
+                                      setReview({
+                                        row: r,
+                                        initialAction: 'approve',
+                                      })
+                                    }
+                                  >
+                                    Approve
+                                  </button>
+                                  <button
+                                    className="danger"
+                                    onClick={() =>
+                                      setReview({
+                                        row: r,
+                                        initialAction: 'reject',
+                                      })
+                                    }
+                                  >
+                                    Deny
+                                  </button>
+                                </>
+                              )}
+                              <button onClick={() => setReview({ row: r })}>
+                                Review
+                              </button>
+                            </div>
                           ) : r.status !== 'approved' ? (
                             <button onClick={() => edit({ row: r })}>
                               Edit
@@ -464,7 +516,7 @@ export function RevenueLedger(p) {
           close={() => edit(null)}
         />
       )}{' '}
-      {review && <Review {...p} row={review} close={() => setReview(null)} />}{' '}
+      {review && <Review {...p} {...review} close={() => setReview(null)} />}{' '}
       {shot && <Evidence row={shot} close={() => show(null)} />}
     </>
   );

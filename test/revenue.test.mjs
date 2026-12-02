@@ -546,20 +546,44 @@ test('large photographic evidence is accepted and a failed database transaction 
   await assertEvidence(f, id, owner, screenshot);
 });
 
-test('sample employee activity stays out of official KPIs and shift denominators', async (t) => {
-  const f = createWorkspace(t);
-  const employeePreview = { ...owner, 'x-ravelle-view': 'employee' };
+test('sample submissions move from the pending queue into every approved breakdown exactly once', async (t) => {
+  const f = createWorkspace(t),
+    employee = { ...owner, 'x-ravelle-view': 'employee' };
   await f.req('state');
-  const { id: shift } = await f.req('clock/in', 'POST', {}, employeePreview);
-  const { id } = await submit(f, shift, '999.99', employeePreview);
+  const { id: shift } = await f.req('clock/in', 'POST', {}, employee);
+  const { id } = await submit(f, shift, '999.99', employee);
+  const row = await getRow(f, id, owner);
+  assert.equal(row.status, 'pending');
+  assert.equal(row.shift, shift);
+  assert.ok(row.sample);
+  await assertEvidence(f, id, owner, png);
+  const path = 'revenue-report?from=2026-12-01&to=2026-12-01';
+  const pending = await f.req(path);
+  assert.equal(pending.kpis.pendingCount, 1);
+  assert.equal(pending.kpis.pending, 99999);
+  assert.equal(pending.kpis.total, 0);
+  const outside = await f.req('revenue-report?from=2026-11-01&to=2026-11-30');
+  assert.equal(outside.kpis.pendingCount, 1);
+  assert.equal(outside.totals.count, 0);
   await review(f, id, 'approve');
-  const report = await f.req('revenue-report?from=2026-11-01&to=2026-12-01');
-  assert.equal(report.totals.cents, 0);
-  assert.equal(report.totals.worked, 0);
-  assert.equal(report.totals.count, 0);
-  assert.equal(report.kpis.total, 0);
-  assert.equal(report.change, null);
-  assert.ok(report.days.every((day) => day.cents === 0));
+  const report = await f.req(path);
+  assert.equal(report.kpis.pendingCount, 0);
+  for (const field of ['total', 'today', 'week', 'month'])
+    assert.equal(report.kpis[field], 99999, field);
+  for (const key of ['people', 'models', 'days', 'weeks', 'months'])
+    assert.deepEqual(
+      report[key].map((r) => r.cents),
+      [99999],
+      key,
+    );
+  assert.equal(report.totals.count, 1);
+  assert.equal(report.totals.worked, 1);
+  assert.equal(report.totals.cents, 99999);
+  assert.equal(
+    (await f.req(path + '&person=' + row.person + '&model=' + row.model)).totals
+      .cents,
+    99999,
+  );
 });
 
 test('filtered CSV, XLSX and PDF reports contain management-ready USD results', async (t) => {

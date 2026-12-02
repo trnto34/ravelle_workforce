@@ -5,8 +5,8 @@ import worker from '../dist/server/index.js';
 import { fixture, owner, staff } from './support.mjs';
 
 const pause = () => new Promise((r) => setTimeout(r, 10));
-async function waitFor(fn, description) {
-  for (let i = 0; i < 150; i++) {
+async function waitFor(fn, description, attempts = 150) {
+  for (let i = 0; i < attempts; i++) {
     const v = fn();
     if (v) return v;
     await pause();
@@ -214,10 +214,27 @@ test('revenue interfaces submit evidence, review it, update official totals, and
       },
     });
   await f.prepare();
-  await f.req('clock/in', 'POST', {}, staff);
-  const employee = await workspace(f, 'https://ravelle.test/', staff);
-  let admin;
+  await f.req(
+    'clock/in',
+    'POST',
+    {},
+    { ...owner, 'x-ravelle-view': 'employee' },
+  );
+  const employee = await workspace(f, 'https://ravelle.test/employee', owner);
+  const admin = await workspace(f, 'https://ravelle.test/#reports', owner);
+  const queue = await workspace(
+    f,
+    'https://ravelle.test/#revenue%20submissions',
+    owner,
+  );
   try {
+    await admin.heading('Revenue Analytics');
+    await queue.heading('Revenue Submissions');
+    await waitFor(
+      () => admin.doc.querySelector('.rev-kpis'),
+      'initial analytics',
+    );
+    assert.equal(queue.button('Deny'), undefined);
     await employee.heading('My workspace');
     await employee.click('My Revenue');
     await employee.heading('My Revenue');
@@ -251,7 +268,40 @@ test('revenue interfaces submit evidence, review it, update official totals, and
       'employee submission',
     );
     assert.equal(images.size, 1);
-    admin = await workspace(f, 'https://ravelle.test/#reports', owner);
+    await waitFor(
+      () =>
+        admin.doc.querySelector('.rev-kpis').textContent.includes('1 pending'),
+      'open dashboard updates without navigation',
+      650,
+    );
+    await waitFor(
+      () => queue.button('Deny'),
+      'open queue automatically receives sample submission',
+      650,
+    );
+    await queue.click('Deny');
+    const denial = queue.doc.querySelector('dialog');
+    await queue.click('Confirm denial', denial);
+    assert.ok(denial.open);
+    denial.querySelector('[name=reason]').value = 'Please correct the amount.';
+    await queue.click('Confirm denial', denial);
+    await waitFor(() => !queue.doc.querySelector('dialog'), 'denial saved');
+    await waitFor(
+      () =>
+        employee.doc.body.textContent.includes('Please correct the amount.'),
+      'employee receives denial reason',
+      650,
+    );
+    assert.equal((await f.req('revenue-report')).kpis.total, 0);
+    await employee.click('Edit');
+    await employee.click(
+      'Submit for approval',
+      employee.doc.querySelector('dialog'),
+    );
+    await waitFor(
+      () => !employee.doc.querySelector('dialog'),
+      'corrected submission saved',
+    );
     await admin.heading('Revenue Analytics');
     await waitFor(() => admin.doc.querySelector('.rev-kpis'), 'revenue cards');
     assert.equal(admin.button('Reports'), undefined);
@@ -259,33 +309,34 @@ test('revenue interfaces submit evidence, review it, update official totals, and
       admin.doc.querySelector('.rev-kpi strong').textContent,
       '$0.00',
     );
-    await admin.click('Revenue Submissions');
-    await admin.click('Review');
-    await admin.click('Open screenshot');
+    await waitFor(() => queue.button('Approve'), 'pending again', 650);
+    await queue.click('Approve');
+    await queue.click('Open screenshot');
     await waitFor(
-      () => admin.doc.querySelector('a[download]'),
+      () => queue.doc.querySelector('a[download]'),
       'screenshot download',
     );
     assert.equal(
-      admin.doc.querySelector('a[download]').getAttribute('href'),
+      queue.doc.querySelector('a[download]').getAttribute('href'),
       'blob:https://ravelle.test/evidence',
     );
-    const layers = admin.doc.querySelectorAll('dialog');
-    await admin.click('Close dialog', layers[layers.length - 1]);
-    await admin.click('Save review');
-    await waitFor(() => !admin.doc.querySelector('dialog'), 'review saved');
-    await admin.click('Revenue Analytics');
+    const layers = queue.doc.querySelectorAll('dialog');
+    await queue.click('Close dialog', layers[layers.length - 1]);
+    await queue.click('Confirm approval');
+    await waitFor(() => !queue.doc.querySelector('dialog'), 'review saved');
     await waitFor(
       () =>
         admin.doc.querySelector('.rev-kpi strong')?.textContent === '$251.75',
       'official dollars',
+      650,
     );
     await admin.click('Attendance');
     await admin.heading('Attendance');
     assert.equal(admin.doc.querySelector('.rev-kpis'), null);
   } finally {
     employee.dom.window.close();
-    admin?.dom.window.close();
+    admin.dom.window.close();
+    queue.dom.window.close();
     f.raw.close();
   }
 });

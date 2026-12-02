@@ -53,6 +53,7 @@ export function RevenueAnalytics(p) {
   const { data: r, error } = useRead(
     'revenue-report?' + new URLSearchParams({ ...f, period }),
     p.tick,
+    { liveRevenue: true },
   );
   const names = {
     employee:
@@ -180,7 +181,7 @@ export function RevenueAnalytics(p) {
                   'Pending revenue approvals',
                   money(k.pending),
                   Clock3,
-                  k.pendingCount + ' pending · Selected period',
+                  k.pendingCount + ' pending · All dates',
                 ],
                 ['Total submissions', k.count, ReceiptText, 'Selected period'],
               ].map(([title, value, Icon, scope, change]) => (
@@ -215,8 +216,8 @@ export function RevenueAnalytics(p) {
                       : names.model}
                 </h2>
                 <p>
-                  Approved revenue by shift start date in Sarajevo. Sample
-                  shifts are excluded.
+                  Approved revenue by shift start date in Sarajevo, including
+                  approved sample-account submissions.
                 </p>
               </div>
               <div className="rev-export">

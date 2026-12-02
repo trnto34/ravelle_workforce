@@ -1344,3 +1344,22 @@ dialog::backdrop {
   max-width: min(600px, calc(100vw - 28px));
   width: max-content;
 }
+
+.revenue-review-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  margin: 1rem 0;
+}
+.revenue-review-actions legend {
+  font-size: 0.875rem;
+  color: var(--muted);
+  margin-bottom: 0.45rem;
+}
+.revenue-review-actions button[aria-pressed='true'] {
+  outline: 2px solid var(--lav);
+  outline-offset: 1px;
+}
+.revenue-row-actions {
+  flex-wrap: wrap;
+}

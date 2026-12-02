@@ -35,24 +35,73 @@ export async function api(path, method = 'GET', data) {
     throw Object.assign(Error(json.error || 'Request failed.'), {
       status: res.status,
     });
+  if (method !== 'GET' && (path === 'revenue' || path.startsWith('revenue/'))) {
+    window.dispatchEvent(new Event('ravelle:revenue'));
+    try {
+      localStorage.setItem('ravelle:revenue', crypto.randomUUID());
+    } catch {}
+  }
   return json;
 }
-export function useRead(path, tick) {
+export function useRead(path, tick, { liveRevenue = false } = {}) {
   const [result, set] = useState({ data: null, error: '' }),
     ref = useRef('');
   useEffect(() => {
-    let live = true;
+    let live = true,
+      busy = false,
+      queued = false,
+      timer;
     if (ref.current !== path) {
       set({ data: null, error: '' });
       ref.current = path;
     }
-    api(path)
-      .then((data) => live && set({ data, error: '' }))
-      .catch((e) => live && set({ data: null, error: e.message }));
+    async function refresh() {
+      if (!live) return;
+      if (busy) {
+        queued = true;
+        return;
+      }
+      clearTimeout(timer);
+      busy = true;
+      try {
+        const data = await api(path);
+        if (live) set({ data, error: '' });
+      } catch (e) {
+        if (live) set({ data: null, error: e.message });
+      } finally {
+        busy = false;
+        if (live && queued) {
+          queued = false;
+          void refresh();
+        } else if (live && liveRevenue && !document.hidden)
+          timer = setTimeout(refresh, 4000);
+      }
+    }
+    function visible() {
+      if (!document.hidden) void refresh();
+      else clearTimeout(timer);
+    }
+    function storage(e) {
+      if (e.key === 'ravelle:revenue') visible();
+    }
+    if (liveRevenue) {
+      window.addEventListener('storage', storage);
+      window.addEventListener('ravelle:revenue', visible);
+      window.addEventListener('focus', visible);
+      document.addEventListener('visibilitychange', visible);
+    }
+    void refresh();
     return () => {
       live = false;
+      clearTimeout(timer);
+      if (liveRevenue) {
+        window.removeEventListener('storage', storage);
+        window.removeEventListener('ravelle:revenue', visible);
+        window.removeEventListener('focus', visible);
+        document.removeEventListener('visibilitychange', visible);
+      }
     };
-  }, [path, tick]);
+  }, [path, tick, liveRevenue]);
   return result;
 }
 export const datestr = (n) =>

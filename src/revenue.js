@@ -347,7 +347,7 @@ export async function revenueRoute(req, env, me, now, [area, id, tail]) {
     const [where, args] = filterList(me, q),
       rows = await all(
         db,
-        baseSelect + where + ' ORDER BY r.shift_start DESC,r.id',
+        baseSelect + where + ' ORDER BY r.created DESC,r.rowid DESC',
         ...args,
       );
     const shifts = admin

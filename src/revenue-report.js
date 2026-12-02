@@ -66,8 +66,7 @@ export async function revenueReport(db, q, now) {
     fail(422, 'Choose a valid approval status.');
   const conditions = [
       's.cancelled=0',
-      's.sample=0',
-      'p.sample=0',
+      '(r.id IS NOT NULL OR (s.sample=0 AND p.sample=0))',
       '(s.clock_in IS NOT NULL OR r.id IS NOT NULL)',
     ],
     params = [];
@@ -166,17 +165,15 @@ export async function revenueReport(db, q, now) {
         'Cents',
     );
   }
-  const sums = approvedScope
-    ? await one(
-        db,
-        "SELECT MIN(CASE WHEN r.status='approved' THEN s.start END) AS firstApproved," +
-          columns.join(',') +
-          joins,
-        ...args,
-        ...params,
-      )
-    : {};
-  const val = (k) => sums[k + 'Cents'] || 0;
+  const sums = await one(
+    db,
+    "SELECT MIN(CASE WHEN r.status='approved' THEN s.start END) AS firstApproved, COUNT(CASE WHEN r.status='pending' THEN 1 END) AS pendingCount, SUM(CASE WHEN r.status='pending' THEN r.cents ELSE 0 END) AS pendingCents," +
+      columns.join(',') +
+      joins,
+    ...args,
+    ...params,
+  );
+  const val = (k) => (approvedScope ? sums[k + 'Cents'] || 0 : 0);
   const comparison = (current, baseline) =>
     sums.firstApproved != null &&
     localDate(sums.firstApproved) <= windows[baseline][0] &&
@@ -188,8 +185,8 @@ export async function revenueReport(db, q, now) {
     today: val('today'),
     week: val('week'),
     month: val('month'),
-    pending: totals.pending,
-    pendingCount: totals.pendingCount,
+    pending: sums.pendingCents || 0,
+    pendingCount: sums.pendingCount,
     count: totals.count,
     changes: {
       today: comparison('today', 'lastDay'),
