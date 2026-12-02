@@ -43,3 +43,29 @@ test('requests stay private and stale requests cannot overwrite an intervening c
  await assert.rejects(f.req('clock/out','POST',{shift_id:'old-tab-shift'},staff),e=>e.status===409);
  assert.equal((await f.req('shifts/'+shift,'GET',null,staff)).active,true);
 });
+
+test('production defaults to empty business tables, retains settings and disables sample identities', async()=>{
+ const f=fixture({bindings:{RAVELLE_DEMO_MODE:undefined,EVIDENCE:{head:async()=>null}}});
+ try{
+ const s=await f.req();assert.equal(s.people.length,0);assert.equal(s.models.length,0);assert.equal(s.rows.length,0);assert.equal(s.me.role,'admin');assert.equal(s.me.demoAccess,false);
+ await f.req('settings','PUT',{grace:8,absent:40});assert.equal((await f.req()).cfg.grace,8);
+ await assert.rejects(f.req('state','GET',null,{...owner,'x-ravelle-view':'employee'}),e=>e.status===403);
+ await assert.rejects(f.req('sample-shift','POST',{}),e=>e.status===403);
+ assert.equal((await f.req('health')).status,'ok');
+ const person=(await f.req('people','POST',{name:'Employee',email:'staff@example.test'})).id;
+ const model=(await f.req('models','POST',{name:'Production Model'})).id;
+ await f.req('shifts','POST',{person,model,date:'2026-12-01',start:'12:00',end:'14:00'});
+ assert.equal((await f.req('state','GET',null,staff)).me.person,person);
+ await assert.rejects(f.req('health','GET',null,staff),e=>e.status===403);
+ await f.req('people/'+person,'PUT',{revision:1,name:'Renamed employee',email:'staff@example.test',active:false});
+ await assert.rejects(f.req('state','GET',null,staff),e=>e.status===403);
+ }finally{f.raw.close()}
+});
+test('unchunked and streamed form requests use the same byte limit',async()=>{
+ const {readJSON}=await import('../src/body.js');
+ const raw='{"name":"Employee"}';
+ const request=(headers={})=>new Request('https://example.test/form',{method:'POST',body:raw,headers});
+ await assert.rejects(readJSON(request(),5),e=>e.status===413);
+ await assert.rejects(readJSON(request({'content-length':'10000'}),5),e=>e.status===413);
+ assert.deepEqual(await readJSON(request()),{name:'Employee'});
+});

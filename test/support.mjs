@@ -67,6 +67,7 @@ export function fixture({
         body: body ? JSON.stringify(body) : undefined,
       }),
       {
+        RAVELLE_DEMO_MODE:'true',
         ...bindings,
         DB,
         RAVELLE_OWNER_EMAIL: 'owner@example.test',

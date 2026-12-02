@@ -1,3 +1,4 @@
+import {readJSON} from './body.js';
 import {revenueRoute} from './revenue.js';
 import {requests,submitRequest,decideRequest,correctionStatements} from './corrections.js';
 import {seed,sampleEmployee} from './sample.js';
@@ -14,8 +15,9 @@ async function identity(req,env){
   const who=service?'Ravelle integration':email;
   const discordId=service?h.get('x-ravelle-discord-id'):null;
   if(discordId){const p=await one(db,'SELECT id,name FROM people WHERE discord_id=? AND active=1',discordId);if(!p)fail(403,'Unknown or inactive Discord employee.');return {role:'employee',person:p.id,name:p.name,actor:who,owner:false}}
+  if(h.get('x-ravelle-view')==='employee' && env.RAVELLE_DEMO_MODE!=='true')fail(403,'Sample employee access is disabled in production.');
   if(h.get('x-ravelle-view')==='employee')return {role:'employee',person:sampleEmployee,name:'Lena Hart',actor:who+' · sample employee',owner:true};
-  return {role:'admin',person:null,name:owner?'Administrator':'Integration',actor:who,owner:true};
+  return {role:'admin',person:null,name:owner?'Administrator':'Integration',actor:who,owner:true,demoAccess:env.RAVELLE_DEMO_MODE==='true'};
  }
  let p=await one(db,'SELECT * FROM people WHERE subject=?',sub);
  if(!p&&email){
@@ -31,10 +33,12 @@ export async function handleApi(req,env,now=Date.now()){
  if(!['GET','POST','PUT','DELETE'].includes(method))fail(405,'Unsupported request.');
  if(method!=='GET'&&(req.headers.get('x-ravelle-request')!=='1'||(req.headers.get('origin')&&req.headers.get('origin')!==url.origin)))fail(403,'Invalid request origin.');
  if(!req.headers.get('oai-authenticated-user-id')&&!(env.RAVELLE_SERVICE_KEY&&req.headers.get('authorization')==='Bearer '+env.RAVELLE_SERVICE_KEY))fail(401,'Sign in with your invited account.');
- await seed(db,now);
- const me=await identity(req,env),admin=me.role==='admin',cfg=await config(db),today=localDate(now);
+ if(env.RAVELLE_DEMO_MODE==='true')await seed(db,now);
+ const me=await identity(req,env),admin=me.role==='admin',today=localDate(now);
+ if(area==='health' && method==='GET'){if(!admin)fail(403,'Administrator access required.');const table=await one(db,"SELECT name FROM sqlite_master WHERE name='revenue_audit'");if(!table||!env.EVIDENCE)fail(503,'Storage is unavailable.');await env.EVIDENCE.head('health/readiness');return {status:'ok'}}
+ let cfg=await config(db);if(!cfg){await stmt(db,'INSERT OR IGNORE INTO config(id,grace,absent) VALUES(1,5,30)').run();cfg=await config(db)}
  const needAdmin=()=>{if(!admin)fail(403,'Administrator access required.')};
- const body=async(optional=false)=>{if(+(req.headers.get('content-length')||0)>260000)fail(413,'This request is too large.');const raw=await req.text();if(!raw&&optional)return {};if(raw.length>260000)fail(413,'This request is too large.');try{const b=JSON.parse(raw);if(!b||typeof b!=='object'||Array.isArray(b))throw Error();return b}catch{fail(422,'Enter valid form values.')}};
+ const body=(optional=false)=>readJSON(req,260000,optional);
  const secureShift=async()=>{const r=await one(db,'SELECT * FROM shifts WHERE id=? AND cancelled=0',id);if(!r||(!admin&&r.person!==me.person))fail(404,'Shift not found.');return r};
  if(area==='revenue'||area==='revenue-report')return revenueRoute(req,env,me,now,path);
  if(area==='state'&&method==='GET'){
@@ -67,7 +71,7 @@ export async function handleApi(req,env,now=Date.now()){
   fail(405,'Unsupported request.');
  }
  if(area==='sample-shift'&&method==='POST'){
-  if(!me.owner||me.person!==sampleEmployee)fail(403,'Sample employee access required.');
+  if(env.RAVELLE_DEMO_MODE!=='true'||!me.owner||me.person!==sampleEmployee)fail(403,'Sample employee access required.');
   const end=now+30*minute,key=crypto.randomUUID();
   const imminent=await one(db,'SELECT start FROM shifts WHERE person=? AND cancelled=0 AND start>? AND start<? ORDER BY start LIMIT 1',sampleEmployee,now,end);
   const s={person:sampleEmployee,model:'sample-m0',start:now,end:imminent?.start??end};
@@ -93,7 +97,7 @@ export async function handleApi(req,env,now=Date.now()){
   const active=b.active===false?0:1;
   if(method==='POST'){const key=crypto.randomUUID();await stmt(db,'INSERT INTO people(id,name,email,discord,discord_id,active) VALUES(?,?,?,?,?,?)',key,name,email,discord,did,active).run();return {id:key}}
   const old=await one(db,'SELECT * FROM people WHERE id=?',id);if(!old)fail(404,'Employee not found.');
-  if(id===sampleEmployee&&!active)fail(422,'The sample login stays available for testing.');
+  if(env.RAVELLE_DEMO_MODE==='true'&&id===sampleEmployee&&!active)fail(422,'The sample login stays available for testing.');
   const statements=[guard(db,'EXISTS(SELECT 1 FROM people WHERE id=? AND revision=?)',id,b.revision??-1)];
   if(!active)statements.push(guard(db,'NOT EXISTS(SELECT 1 FROM shifts WHERE person=? AND clock_in IS NOT NULL AND clock_out IS NULL)',id));
   statements.push(stmt(db,'UPDATE people SET name=?,email=?,discord=?,discord_id=?,active=?,subject=CASE WHEN email IS ? THEN subject ELSE NULL END,revision=revision+1 WHERE id=?',name,email,discord,did,active,email,id));
