@@ -3,3 +3,13 @@ node_modules/
 .sites-runtime/
 .local/
 src/generated-assets.js
+
+!.env.example
+.dev.vars*
+dist/
+coverage/
+.wrangler/
+*.log
+*.sqlite*
+*.db
+private-backups/

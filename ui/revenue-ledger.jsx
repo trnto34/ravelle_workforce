@@ -359,7 +359,8 @@ function Review({ row: r, initialAction, close, changed, tick }) {
 }
 export function RevenueLedger(p) {
   const admin = p.state.me.role === 'admin',
-    [f, set] = useState({
+    [page,setPage]=useState(0),
+    [f, setFilters] = useState({
       from: '',
       to: '',
       person: '',
@@ -370,14 +371,14 @@ export function RevenueLedger(p) {
     [review, setReview] = useState(null),
     [shot, show] = useState(null);
   const params = new URLSearchParams(Object.entries(f).filter(([, v]) => v)),
-    { data, error } = useRead('revenue?' + params, p.tick, {
+    { data, error } = useRead('revenue?page='+page+'&' + params, p.tick, {
       liveRevenue: true,
     });
   return (
     <>
       {admin && (
         <section className="panel rev-controls">
-          <Filters state={p.state} f={f} set={set} />
+          <Filters state={p.state} f={f} set={next=>{setFilters(next);setPage(0)}} />
         </section>
       )}
       <section className="panel">
@@ -508,6 +509,7 @@ export function RevenueLedger(p) {
           )
         )}
       </section>
+      {(page>0||data?.hasMore)&&<div className="tablepager"><button disabled={page===0} onClick={()=>setPage(page-1)}>Previous page</button><span>Page {page+1}</span><button disabled={!data?.hasMore} onClick={()=>setPage(page+1)}>Next page</button></div>}
       {entry && (
         <Entry
           {...p}

@@ -1363,3 +1363,6 @@ dialog::backdrop {
 .revenue-row-actions {
   flex-wrap: wrap;
 }
+
+/* Anchor screen-reader-only table labels within the scrolling viewport. */
+.scroll { position: relative; }

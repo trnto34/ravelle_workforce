@@ -1,3 +1,4 @@
+import {readJSON} from './body.js';
 import { all, one, stmt, guard, fail, required, bounds } from './db.js';
 import { revenueReport } from './revenue-report.js';
 export const imageLimit = 4 * 1024 * 1024;
@@ -5,30 +6,6 @@ const maxBody = Math.ceil(imageLimit / 3) * 4 + 10000;
 const states = ['pending', 'approved', 'rejected'];
 const baseSelect = `SELECT r.id,r.shift,r.person,r.model,r.shift_start,r.cents,r.description,r.created,r.updated,r.status,r.reason,r.revision,r.reviewed,r.reviewer,1 AS has_evidence,p.name AS employee,m.name AS model_name,(p.sample OR s.sample) AS sample FROM revenue_submissions r JOIN people p ON p.id=r.person JOIN models m ON m.id=r.model JOIN shifts s ON s.id=r.shift`;
 
-async function payload(req) {
-  if (Number(req.headers.get('content-length')) > maxBody)
-    fail(413, 'Choose a screenshot of up to 4 MiB.');
-  const reader = req.body?.getReader();
-  if (!reader) fail(422, 'Submission details are missing.');
-  const decoder = new TextDecoder();
-  let size = 0,
-    raw = '';
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    size += value.length;
-    if (size > maxBody) {
-      await reader.cancel();
-      fail(413, 'Choose a screenshot of up to 4 MiB.');
-    }
-    raw += decoder.decode(value, { stream: true });
-  }
-  try {
-    const v = JSON.parse(raw + decoder.decode());
-    if (v && typeof v === 'object' && !Array.isArray(v)) return v;
-  } catch {}
-  fail(422, 'Enter valid submission details.');
-}
 function amount(input) {
   const s = String(input ?? '').trim();
   if (!/^\d{1,9}(\.\d{1,2})?$/.test(s))
@@ -167,7 +144,14 @@ function filterList(me, q) {
   return [filters.length ? ' WHERE ' + filters.join(' AND ') : '', args];
 }
 async function updateEmployee({ db, env, req, me, now, id, row, actorId }) {
-  const f = await payload(req);
+  // Reserve the attempt before decoding a potentially large screenshot.
+  const slot=Math.floor(now/60000);
+  const budget=await one(db,`INSERT INTO revenue_write_windows(person,minute,attempts) VALUES(?,?,1)
+    ON CONFLICT(person) DO UPDATE SET minute=excluded.minute,
+      attempts=CASE WHEN minute=excluded.minute THEN attempts+1 ELSE 1 END
+    WHERE minute<>excluded.minute OR attempts<30 RETURNING attempts`,me.person,slot);
+  if(!budget)fail(429,'Too many revenue submissions. Try again in a minute.');
+  const f = await readJSON(req,maxBody);
   if (row?.status === 'approved')
     fail(
       409,
@@ -281,7 +265,7 @@ async function updateEmployee({ db, env, req, me, now, id, row, actorId }) {
   return { id };
 }
 async function review({ db, req, row, me, actorId, now }) {
-  const f = await payload(req),
+  const f = await readJSON(req),
     action = f.action,
     note = optionalText(f.note);
   if (!['approve', 'reject', 'correct', 'reopen', 'note'].includes(action))
@@ -344,11 +328,13 @@ export async function revenueRoute(req, env, me, now, [area, id, tail]) {
     return revenueReport(db, q, now);
   }
   if (!id && method === 'GET') {
+    const paged=q.has('page'),page=Number(q.get('page'));
+    if(paged&&(!Number.isSafeInteger(page)||page<0||page>1000000))fail(422,'Choose a valid page.');
     const [where, args] = filterList(me, q),
       rows = await all(
         db,
-        baseSelect + where + ' ORDER BY r.created DESC,r.rowid DESC',
-        ...args,
+        baseSelect + where + ' ORDER BY r.created DESC,r.rowid DESC'+(paged?' LIMIT 31 OFFSET ?':''),
+        ...args,...(paged?[page*30]:[]),
       );
     const shifts = admin
       ? []
@@ -357,7 +343,7 @@ export async function revenueRoute(req, env, me, now, [area, id, tail]) {
           `SELECT s.id,s.start,s.end,s.model,m.name AS model_name FROM shifts s JOIN models m ON s.model=m.id WHERE s.person=? AND s.clock_in IS NOT NULL AND s.cancelled=0 AND NOT EXISTS(SELECT 1 FROM revenue_submissions r WHERE r.shift=s.id) ORDER BY s.start DESC`,
           me.person,
         );
-    return { rows, shifts };
+    return paged?{rows:rows.slice(0,30),hasMore:rows.length>30,shifts}:{rows,shifts};
   }
   const row = id
     ? await one(
