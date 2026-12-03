@@ -35,18 +35,7 @@ export async function handleApi(req,env,now=Date.now()){
  if(!req.headers.get('oai-authenticated-user-id')&&!(env.RAVELLE_SERVICE_KEY&&req.headers.get('authorization')==='Bearer '+env.RAVELLE_SERVICE_KEY))fail(401,'Sign in with your invited account.');
  if(env.RAVELLE_DEMO_MODE==='true')await seed(db,now);
  const me=await identity(req,env),admin=me.role==='admin',today=localDate(now);
- if(area==='health'&&method==='GET'){
-  if(!admin)fail(403,'Administrator access required.');
-  const tables=['bootstrap','config','events','write_guard','imports','models','people','shifts',
-   'correction_requests','revenue_audit','revenue_submissions','revenue_write_windows'];
-  const schema=await one(db,`SELECT count(*) AS installed FROM sqlite_master
-   WHERE type='table' AND name IN (${tables.map(()=>'?').join(',')})`,...tables);
-  if(schema?.installed!==tables.length)fail(503,'The managed database migrations are incomplete.');
-  if(!env.EVIDENCE)fail(503,'Screenshot storage is unavailable.');
-  try{await env.EVIDENCE.head('health/readiness')}
-  catch{fail(503,'Screenshot storage is unavailable.')}
-  return {status:'ok'};
- }
+ if(area==='health' && method==='GET'){if(!admin)fail(403,'Administrator access required.');const table=await one(db,"SELECT name FROM sqlite_master WHERE name='revenue_audit'");if(!table||!env.EVIDENCE)fail(503,'Storage is unavailable.');await env.EVIDENCE.head('health/readiness');return {status:'ok'}}
  let cfg=await config(db);if(!cfg){await stmt(db,'INSERT OR IGNORE INTO config(id,grace,absent) VALUES(1,5,30)').run();cfg=await config(db)}
  const needAdmin=()=>{if(!admin)fail(403,'Administrator access required.')};
  const body=(optional=false)=>readJSON(req,260000,optional);

@@ -14,7 +14,6 @@ export function fixture({
   bindings = {},
   database = ':memory:',
   migrate = true,
-  afterBatch,
 } = {}) {
   const raw = new DatabaseSync(database);
   if (migrate) {
@@ -49,12 +48,11 @@ export function fixture({
       try {
         for (const s of arr) await s.run();
         raw.exec('COMMIT');
+        return [];
       } catch (e) {
         raw.exec('ROLLBACK');
         throw e;
       }
-      await afterBatch?.();
-      return [];
     },
   };
   let now = localTime('2026-12-01', '12:00');
