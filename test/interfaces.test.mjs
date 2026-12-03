@@ -401,3 +401,20 @@ test('redesigned navigation, record sorting, drawer dismissal and shift creation
     f.raw.close();
   }
 });
+
+test('refresh closes an employee workspace when the session gateway returns an HTML denial', async (t) => {
+  const f = fixture();
+  t.after(() => f.raw.close());
+  await f.prepare();
+  const ui = await workspace(f, 'https://ravelle.test/employee', staff);
+  t.after(() => ui.dom.window.close());
+  await ui.heading('My workspace');
+  const win = ui.dom.window;
+  win.fetch = async () => new Response('<p>Sign in again</p>', {
+    status: 403, headers: { 'Content-Type': 'text/html' },
+  });
+  ui.doc.querySelector('footer button').click();
+  await ui.heading('Private workspace');
+  assert.equal(ui.doc.querySelector('#workspace-content'), null);
+  assert.ok(ui.doc.querySelector('a[href^="/signin-with-chatgpt"]'));
+});

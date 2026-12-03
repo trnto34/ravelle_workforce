@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback, useRef } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
   LayoutDashboard,
@@ -98,12 +98,28 @@ function App() {
     viewport?.addEventListener('change', resize);
     return () => viewport?.removeEventListener('change', resize);
   }, []);
+  const lastDenial = useRef(0);
   const load = useCallback(async () => {
-    const d = await api('state');
-    setState(d);
-    error('');
-    setStatus(0);
-    bump((v) => v + 1);
+    const generation = lastDenial.current;
+    try {
+      const d = await api('state');
+      if (generation !== lastDenial.current) return;
+      setState(d);
+      error('');
+      setStatus(0);
+      bump((v) => v + 1);
+    } catch (e) {
+      const denied = e.status === 401 || e.status === 403;
+      if (denied) {
+        lastDenial.current++;
+        setState(null);
+      }
+      if (denied || generation === lastDenial.current) {
+        error(e.message);
+        setStatus(e.status || 500);
+      }
+      throw e;
+    }
   }, []);
   useEffect(() => {
     const go = () => {
@@ -127,21 +143,11 @@ function App() {
     return () => window.removeEventListener('hashchange', go);
   }, []);
   useEffect(() => {
-    let live = true;
-    const update = () =>
-      load().catch((e) => {
-        if (live) {
-          error(e.message);
-          setStatus(e.status || 500);
-          if (e.status === 401 || e.status === 403) setState(null);
-        }
-      });
+    // load records failures in the UI. Polling continues after a transient error.
+    const update = () => { void load().catch(() => {}); };
     update();
     const i = setInterval(update, 15000);
-    return () => {
-      live = false;
-      clearInterval(i);
-    };
+    return () => clearInterval(i);
   }, [load]);
   useEffect(() => {
     if (!toast) return;
