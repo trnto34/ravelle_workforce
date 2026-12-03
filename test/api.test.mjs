@@ -69,3 +69,31 @@ test('unchunked and streamed form requests use the same byte limit',async()=>{
  await assert.rejects(readJSON(request({'content-length':'10000'}),5),e=>e.status===413);
  assert.deepEqual(await readJSON(request()),{name:'Employee'});
 });
+
+
+test('readiness requires the latest schema and reports a failed evidence check', async (t) => {
+ const missing = fixture({ bindings: { RAVELLE_DEMO_MODE: undefined, EVIDENCE: { head: async () => null } } });
+ const unavailable = fixture({ bindings: { RAVELLE_DEMO_MODE: undefined, EVIDENCE: { head: async () => { throw Error('storage disconnected'); } } } });
+ t.after(() => { missing.raw.close(); unavailable.raw.close(); });
+ missing.raw.exec('DROP TABLE revenue_write_windows');
+ await assert.rejects(missing.req('health'), (e) => e.status === 503 && /migrations/i.test(e.message));
+ await assert.rejects(unavailable.req('health'), (e) => e.status === 503 && /screenshot storage/i.test(e.message));
+});
+
+test('schedule import reports malformed rows and refuses partial confirmation', async (t) => {
+ const f = fixture();
+ t.after(() => f.raw.close());
+ const { model } = await f.prepare();
+ const modelName = f.raw.prepare('SELECT name FROM models WHERE id=?').get(model).name;
+ const id = crypto.randomUUID();
+ const date = '2026-12-20';
+ const row = { date, employee: 'Test employee', model: modelName, start: '09:00', end: '10:00' };
+ const submission = { id, rows: [row, null] };
+ const result = await f.req('import/review', 'POST', submission);
+ assert.equal(result.total, 1);
+ assert.deepEqual(result.errors, { 1: 'Enter a schedule row.' });
+ await assert.rejects(f.req('import/confirm', 'POST', submission), (e) => e.status === 422);
+ assert.equal((await f.req(`records?from=${date}&to=${date}`)).rows.length, 0);
+ f.raw.exec('ALTER TABLE shifts RENAME TO unavailable_shifts');
+ await assert.rejects(f.req('import/review', 'POST', { id, rows: [row] }), /no such table: shifts/);
+});

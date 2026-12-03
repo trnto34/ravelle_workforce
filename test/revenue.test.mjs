@@ -662,5 +662,40 @@ test('upload attempts are bounded per employee before body processing and recove
  for(let i=0;i<30;i++)await assert.rejects(f.req('revenue','POST',{},staff),e=>e.status===422);
  await assert.rejects(submit(f,shift,'10.00'),e=>e.status===429);
  f.set(f.base+60000);await f.req('clock/in','POST',{},staff);
- assert.ok((await submit(f,shift,'10.00')).id);
+ const { id } = await submit(f,shift,'10.00');
+ assert.ok(id);
+ f.set(f.base);
+ await assert.rejects(f.req('revenue','POST',{},staff),e=>e.status===429);
+ f.set(f.base+60000);
+ assert.equal(f.raw.prepare('SELECT attempts FROM revenue_write_windows').get().attempts, 1);
+});
+
+
+test('an unconfirmed commit preserves uploaded bytes and the audit reference after a later revision', async (t) => {
+  const bucket = evidenceBucket();
+  let afterCommit;
+  const f = fixture({ bindings: { EVIDENCE: bucket }, afterBatch: async () => {
+    const run = afterCommit;
+    afterCommit = undefined;
+    await run?.();
+  } });
+  t.after(() => f.raw.close());
+  const { shift } = await f.prepare();
+  await f.req('clock/in', 'POST', {}, staff);
+  let id;
+  afterCommit = async () => {
+    const committed = f.raw.prepare('SELECT id,revision FROM revenue_submissions WHERE shift=?').get(shift);
+    id = committed.id;
+    await f.req('revenue/' + id, 'PUT', {
+      revision: committed.revision, amount: '11.25', screenshot: jpeg,
+    }, staff);
+    throw Error('Database commit acknowledgment was lost');
+  };
+  await assert.rejects(submit(f, shift), /commit acknowledgment was lost/);
+  const { events } = await f.req('revenue/' + id + '/audit');
+  const first = events.find((event) => event.action === 'submitted');
+  const historical = await bucket.get(first.after.attachment);
+  assert.ok(historical);
+  assert.deepEqual(Buffer.from(await historical.arrayBuffer()), Buffer.from(png.data, 'base64'));
+  await assertEvidence(f, id, staff, jpeg);
 });

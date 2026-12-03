@@ -149,7 +149,8 @@ async function updateEmployee({ db, env, req, me, now, id, row, actorId }) {
   const budget=await one(db,`INSERT INTO revenue_write_windows(person,minute,attempts) VALUES(?,?,1)
     ON CONFLICT(person) DO UPDATE SET minute=excluded.minute,
       attempts=CASE WHEN minute=excluded.minute THEN attempts+1 ELSE 1 END
-    WHERE minute<>excluded.minute OR attempts<30 RETURNING attempts`,me.person,slot);
+    WHERE minute<excluded.minute OR (minute=excluded.minute AND attempts<30)
+    RETURNING attempts`,me.person,slot);
   if(!budget)fail(429,'Too many revenue submissions. Try again in a minute.');
   const f = await readJSON(req,maxBody);
   if (row?.status === 'approved')
@@ -253,12 +254,19 @@ async function updateEmployee({ db, env, req, me, now, id, row, actorId }) {
     await db.batch(statements);
   } catch (e) {
     if (bytes) {
-      const saved = await one(
-        db,
-        'SELECT id FROM revenue_submissions WHERE evidence_key=?',
-        next.evidence_key,
-      );
-      if (!saved) await env.EVIDENCE.delete(next.evidence_key);
+      // A constraint error confirms the atomic batch failed. A transport error
+      // can leave the commit outcome unknown, including after a later revision.
+      const rolledBack = (Number.isInteger(e?.errcode) && (e.errcode & 255) === 19) ||
+        /\bSQLITE_CONSTRAINT(?:_[A-Z]+)*\b/.test(e?.cause?.message ?? e?.message ?? '');
+      if (rolledBack) {
+        try {
+          await env.EVIDENCE.delete(next.evidence_key);
+        } catch {
+          console.error('Ravelle could not clean up an uncommitted evidence upload');
+        }
+      } else {
+        console.error('Ravelle preserved an evidence upload after an unconfirmed database write');
+      }
     }
     throw e;
   }
