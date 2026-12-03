@@ -26,32 +26,11 @@ Counts below come from the 2 December logical snapshot. Stage A verified the tab
 
 Migration 0003 adds a write counter on the candidate branch. Use the migration history of the release being recovered. Employee account links belong in the database backup. Record provider access configuration and its recovery procedure separately under restricted access.
 
-## Owner classification of the 2 December inventory
-
-On 3 December 2026 the application owner explicitly confirmed the following records and edits were testing activity. This decision resolves their business provenance, including the unflagged shifts and manually reviewed receipts.
-
-| Records in the snapshot | Classification | Scope of confirmation |
-|---|---|---|
-| 8 employee profiles | CONFIRMED DEMO | Includes the edited profile and its edit within these eight. |
-| 4 Models | CONFIRMED DEMO | All four were test entries. |
-| 73 shifts | CONFIRMED DEMO | Includes all six unflagged shifts. |
-| 2 revenue submissions of USD 1,000 each | CONFIRMED DEMO | Includes the approved submission and the rejected submission. |
-| 1 schedule import | CONFIRMED DEMO | Owner confirmed the associated import was testing activity. |
-| 1 correction request | CONFIRMED DEMO | Owner confirmed the associated request was testing activity. |
-
-Preserve these records, their audit trails, and current and historical screenshot bytes. The decision covers this snapshot cohort only. Reconcile record IDs against the verified restore before preparing any future cleanup proposal. Later records and separately inventoried events, audit rows, objects, and operational settings require their own evidence and retention review. The owner authorised classification only.
-
 ## Identify the source, target and custodian
 
 1. Ask the Sites hosting administrator to map the published project, version and deployment to the Worker, Cloudflare account, D1 database ID and R2 bucket. Record the account and resource identifiers for each isolated target too. Compare the full identifiers and have the operator verify the staging bindings. Similar names and binding labels alone cannot establish isolation.
 2. The owner designates a destination outside both the application workspace and the production Cloudflare account. Options include an encrypted owner-managed vault in a separate provider account or an encrypted, access-controlled offline copy. Record the location, custodian, people allowed to restore, key recovery method and retention period in the owner's private recovery register. Keep keys separate from backup files. The destination is currently unconfirmed.
 3. Obtain the owner's approval for the source, targets, operator, export method and any interruption. Ask the provider whether its D1 export can block application requests. If a consistent database-and-bucket recovery point requires a write pause, request approval for its impact and duration first. Record the common recovery window in UTC.
-
-## Provider export options investigated
-
-Sites provisions resources behind the logical bindings. The version 6 runtime settings at revision 2 did not establish the physical D1 or R2 identifiers. The available Sites tools expose a database viewer and release metadata. The hosting administrator still needs to confirm the account, physical source resources and supported access or administrator-assisted export for this deployment.
-
-Cloudflare documents a remote SQL export through Wrangler for D1. For R2 it supports paginated private listing with `ListObjectsV2` and retrieval with `GetObject` and `HeadObject`. These are potential operator paths once the deployment mapping, access and impact are confirmed. Preserve migration bookkeeping separately when the SQL export omits it. [D1 export documentation](https://developers.cloudflare.com/d1/best-practices/import-export-data/) · [R2 API support](https://developers.cloudflare.com/r2/api/s3/api/)
 
 ## Make and verify the backup
 
