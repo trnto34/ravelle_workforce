@@ -163,5 +163,5 @@ test('early and on-time arrival boundaries, invalid intervals and the autumn clo
  assert.throws(() => interval('2026-12-01','12:00','12:00'));
  assert.throws(() => interval('2026-02-30','12:00','13:00'));
  const [start,end] = interval('2026-10-24','22:00','06:00');
- assert.equal(end-start, 9 * 60 * minute * 60);
+ assert.equal(end-start, 9 * 60 * minute);
 });
