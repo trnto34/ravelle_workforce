@@ -27,8 +27,9 @@ export async function api(path, method = 'GET', data) {
   try {
     json = await res.json();
   } catch {
-    throw Error(
-      'Your session could not reach the workspace. Reload and sign in again.',
+    throw Object.assign(
+      Error('Your session could not reach the workspace. Reload and sign in again.'),
+      { status: res.status },
     );
   }
   if (!res.ok)

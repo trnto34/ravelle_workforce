@@ -33,3 +33,9 @@ export const revenueSubmissions=sqliteTable('revenue_submissions',{
 export const revenueAudit=sqliteTable('revenue_audit',{
  id:text().primaryKey(),submission:text().notNull().references(()=>revenueSubmissions.id),at:integer().notNull(),actor:text().notNull(),actor_id:text().notNull(),action:text().notNull(),before_json:text(),after_json:text().notNull(),note:text().notNull()
 },t=>[index('revenue_audit_by_submission').on(t.submission,t.at)]);
+
+export const revenueWriteWindows = sqliteTable("revenue_write_windows", {
+  person: text().primaryKey().references(() => people.id),
+  minute: integer().notNull(),
+  attempts: integer().notNull()
+});

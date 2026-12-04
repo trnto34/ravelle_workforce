@@ -401,3 +401,43 @@ test('redesigned navigation, record sorting, drawer dismissal and shift creation
     f.raw.close();
   }
 });
+
+test('refresh closes an employee workspace when the session gateway returns an HTML denial', async (t) => {
+  const f = fixture();
+  t.after(() => f.raw.close());
+  await f.prepare();
+  const ui = await workspace(f, 'https://ravelle.test/employee', staff);
+  t.after(() => ui.dom.window.close());
+  await ui.heading('My workspace');
+  const win = ui.dom.window;
+  win.fetch = async () => new Response('<p>Sign in again</p>', {
+    status: 403, headers: { 'Content-Type': 'text/html' },
+  });
+  ui.doc.querySelector('footer button').click();
+  await ui.heading('Private workspace');
+  assert.equal(ui.doc.querySelector('#workspace-content'), null);
+  assert.ok(ui.doc.querySelector('a[href^="/signin-with-chatgpt"]'));
+});
+
+test('administrator can retry a temporary state failure and reach the managed sign-out link', async (t) => {
+  const f = fixture();
+  t.after(() => f.raw.close());
+  let first = true;
+  const req = async (...args) => {
+    if (args[0] === 'state' && first) {
+      first = false;
+      throw Object.assign(Error('Temporarily unavailable'), {status:503});
+    }
+    return f.req(...args);
+  };
+  const ui = await workspace({req}, 'https://ravelle.test/', owner);
+  t.after(() => ui.dom.window.close());
+  await ui.heading('Connection interrupted');
+  const retry = ui.doc.querySelector('.gatebox button');
+  assert.ok(retry);
+  retry.click();
+  await ui.heading('Workforce overview');
+  const logout = ui.doc.querySelector('a[href^="/signout-with-chatgpt"]');
+  assert.ok(logout);
+  assert.equal(logout.target, '_top');
+});

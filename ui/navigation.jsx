@@ -95,7 +95,7 @@ export function Navigation({ items, name, me, pending, nav, mobile, close }) {
         ))}
       </nav>
       <div className="sidebottom">
-        {me.owner && (
+        {me.owner && (employee || me.demoAccess) && (
           <a
             className="rolelink"
             href={employee ? '/' : '/employee'}

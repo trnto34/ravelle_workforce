@@ -642,3 +642,60 @@ test('filtered CSV, XLSX and PDF reports contain management-ready USD results', 
   assert.match(binary, /\/Type\s*\/Page\b/);
   assert.match(binary, /%%EOF\s*$/);
 });
+
+test('large submission registers page without duplicating amounts or leaking employees',async t=>{
+ const f=createWorkspace(t);const {person,model}=await f.prepare();
+ const shift=f.raw.prepare('INSERT INTO shifts(id,person,model,start,end,clock_in,clock_out) VALUES(?,?,?,?,?,?,?)');
+ const revenue=f.raw.prepare("INSERT INTO revenue_submissions(id,shift,person,model,shift_start,cents,description,evidence_key,mime,created,updated,status) VALUES(?,?,?,?,?,100,'','fixture','image/png',?,?,'approved')");
+ f.raw.exec('BEGIN');
+ for(let i=0;i<1200;i++){const start=f.base+i*60000;shift.run('large-'+i,person,model,start,start+60000,start,start+60000);revenue.run('receipt-'+i,'large-'+i,person,model,start,start,start)}
+ f.raw.exec('COMMIT');
+ const first=await f.req('revenue?page=0'),last=await f.req('revenue?page=39');
+ assert.equal(first.rows.length,30);assert.ok(first.hasMore);assert.equal(last.rows.length,30);assert.equal(last.hasMore,false);
+ assert.equal(first.rows[0].id,'receipt-1199');assert.equal(last.rows.at(-1).id,'receipt-0');
+ assert.equal((await f.req('revenue-report?from=2026-12-01&to=2026-12-03')).totals.cents,120000);
+ await registerCoworker(f);assert.equal((await f.req('revenue?page=0','GET',null,coworker)).rows.length,0);
+});
+
+test('upload attempts are bounded per employee before body processing and recover next minute',async t=>{
+ const f=createWorkspace(t);const {shift}=await f.prepare();
+ for(let i=0;i<30;i++)await assert.rejects(f.req('revenue','POST',{},staff),e=>e.status===422);
+ await assert.rejects(submit(f,shift,'10.00'),e=>e.status===429);
+ f.set(f.base+60000);await f.req('clock/in','POST',{},staff);
+ const { id } = await submit(f,shift,'10.00');
+ assert.ok(id);
+ f.set(f.base);
+ await assert.rejects(f.req('revenue','POST',{},staff),e=>e.status===429);
+ f.set(f.base+60000);
+ assert.equal(f.raw.prepare('SELECT attempts FROM revenue_write_windows').get().attempts, 1);
+});
+
+
+test('an unconfirmed commit preserves uploaded bytes and the audit reference after a later revision', async (t) => {
+  const bucket = evidenceBucket();
+  let afterCommit;
+  const f = fixture({ bindings: { EVIDENCE: bucket }, afterBatch: async () => {
+    const run = afterCommit;
+    afterCommit = undefined;
+    await run?.();
+  } });
+  t.after(() => f.raw.close());
+  const { shift } = await f.prepare();
+  await f.req('clock/in', 'POST', {}, staff);
+  let id;
+  afterCommit = async () => {
+    const committed = f.raw.prepare('SELECT id,revision FROM revenue_submissions WHERE shift=?').get(shift);
+    id = committed.id;
+    await f.req('revenue/' + id, 'PUT', {
+      revision: committed.revision, amount: '11.25', screenshot: jpeg,
+    }, staff);
+    throw Error('Database commit acknowledgment was lost');
+  };
+  await assert.rejects(submit(f, shift), /commit acknowledgment was lost/);
+  const { events } = await f.req('revenue/' + id + '/audit');
+  const first = events.find((event) => event.action === 'submitted');
+  const historical = await bucket.get(first.after.attachment);
+  assert.ok(historical);
+  assert.deepEqual(Buffer.from(await historical.arrayBuffer()), Buffer.from(png.data, 'base64'));
+  await assertEvidence(f, id, staff, jpeg);
+});

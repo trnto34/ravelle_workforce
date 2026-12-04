@@ -43,3 +43,125 @@ test('requests stay private and stale requests cannot overwrite an intervening c
  await assert.rejects(f.req('clock/out','POST',{shift_id:'old-tab-shift'},staff),e=>e.status===409);
  assert.equal((await f.req('shifts/'+shift,'GET',null,staff)).active,true);
 });
+
+test('production defaults to empty business tables, retains settings and disables sample identities', async()=>{
+ const f=fixture({bindings:{RAVELLE_DEMO_MODE:undefined,EVIDENCE:{head:async()=>null}}});
+ try{
+ const s=await f.req();assert.equal(s.people.length,0);assert.equal(s.models.length,0);assert.equal(s.rows.length,0);assert.equal(s.me.role,'admin');assert.equal(s.me.demoAccess,false);
+ await f.req('settings','PUT',{grace:8,absent:40});assert.equal((await f.req()).cfg.grace,8);
+ await assert.rejects(f.req('state','GET',null,{...owner,'x-ravelle-view':'employee'}),e=>e.status===403);
+ await assert.rejects(f.req('sample-shift','POST',{}),e=>e.status===403);
+ assert.equal((await f.req('health')).status,'ok');
+ const person=(await f.req('people','POST',{name:'Employee',email:'staff@example.test'})).id;
+ const model=(await f.req('models','POST',{name:'Production Model'})).id;
+ await f.req('shifts','POST',{person,model,date:'2026-12-01',start:'12:00',end:'14:00'});
+ assert.equal((await f.req('state','GET',null,staff)).me.person,person);
+ await assert.rejects(f.req('health','GET',null,staff),e=>e.status===403);
+ await f.req('people/'+person,'PUT',{revision:1,name:'Renamed employee',email:'staff@example.test',active:false});
+ await assert.rejects(f.req('state','GET',null,staff),e=>e.status===403);
+ }finally{f.raw.close()}
+});
+test('unchunked and streamed form requests use the same byte limit',async()=>{
+ const {readJSON}=await import('../src/body.js');
+ const raw='{"name":"Employee"}';
+ const request=(headers={})=>new Request('https://example.test/form',{method:'POST',body:raw,headers});
+ await assert.rejects(readJSON(request(),5),e=>e.status===413);
+ await assert.rejects(readJSON(request({'content-length':'10000'}),5),e=>e.status===413);
+ assert.deepEqual(await readJSON(request()),{name:'Employee'});
+});
+
+
+test('readiness requires the latest schema and reports a failed evidence check', async (t) => {
+ const missing = fixture({ bindings: { RAVELLE_DEMO_MODE: undefined, EVIDENCE: { head: async () => null } } });
+ const unavailable = fixture({ bindings: { RAVELLE_DEMO_MODE: undefined, EVIDENCE: { head: async () => { throw Error('storage disconnected'); } } } });
+ t.after(() => { missing.raw.close(); unavailable.raw.close(); });
+ missing.raw.exec('DROP TABLE revenue_write_windows');
+ await assert.rejects(missing.req('health'), (e) => e.status === 503 && /migrations/i.test(e.message));
+ await assert.rejects(unavailable.req('health'), (e) => e.status === 503 && /screenshot storage/i.test(e.message));
+});
+
+test('schedule import reports malformed rows and refuses partial confirmation', async (t) => {
+ const f = fixture();
+ t.after(() => f.raw.close());
+ const { model } = await f.prepare();
+ const modelName = f.raw.prepare('SELECT name FROM models WHERE id=?').get(model).name;
+ const id = crypto.randomUUID();
+ const date = '2026-12-20';
+ const row = { date, employee: 'Test employee', model: modelName, start: '09:00', end: '10:00' };
+ const submission = { id, rows: [row, null] };
+ const result = await f.req('import/review', 'POST', submission);
+ assert.equal(result.total, 1);
+ assert.deepEqual(result.errors, { 1: 'Enter a schedule row.' });
+ await assert.rejects(f.req('import/confirm', 'POST', submission), (e) => e.status === 422);
+ assert.equal((await f.req(`records?from=${date}&to=${date}`)).rows.length, 0);
+ f.raw.exec('ALTER TABLE shifts RENAME TO unavailable_shifts');
+ await assert.rejects(f.req('import/review', 'POST', { id, rows: [row] }), /no such table: shifts/);
+});
+
+test('overview metrics follow an employee across Sarajevo grace, absence, attendance and completion', async (t) => {
+ const f = fixture({bindings:{RAVELLE_DEMO_MODE:undefined}});
+ t.after(() => f.raw.close());
+ const empty = {working:0,scheduled:0,late:0,absent:0,completed:0,upcoming:0};
+ assert.deepEqual((await f.req()).metrics, empty);
+ const person = (await f.req('people','POST',{name:'Test Analyst',email:'staff@example.test'})).id;
+ const model = (await f.req('models','POST',{name:'Test Portfolio'})).id;
+ await f.req('shifts','POST',{person,model,date:'2026-12-01',start:'12:00',end:'13:00'});
+ f.set(f.base - minute);
+ assert.deepEqual((await f.req()).metrics, {...empty,scheduled:1,upcoming:1});
+ f.set(f.base + 5 * minute);
+ assert.deepEqual((await f.req()).metrics, {...empty,scheduled:1});
+ f.set(f.base + 6 * minute);
+ assert.deepEqual((await f.req()).metrics, {...empty,scheduled:1,late:1});
+ f.set(f.base + 30 * minute);
+ assert.deepEqual((await f.req()).metrics, {...empty,scheduled:1,absent:1});
+ await f.req('clock/in','POST',{},staff);
+ assert.deepEqual((await f.req()).metrics, {...empty,scheduled:1,late:1,working:1});
+ f.set(f.base + 60 * minute);
+ await f.req('clock/out','POST',{},staff);
+ const final = await f.req();
+ assert.deepEqual(final.metrics, {...empty,scheduled:1,late:1,completed:1});
+ assert.equal(final.trend.at(-1).actual, 30 * minute);
+ assert.equal(final.rows[0].model_name,'Test Portfolio');
+ assert.deepEqual(f.raw.prepare('PRAGMA foreign_key_check').all(), []);
+});
+
+test('directory validation, unique account links and renamed employee history', async (t) => {
+ const f = fixture();
+ t.after(() => f.raw.close());
+ const { person, model, shift } = await f.prepare();
+ await assert.rejects(f.req('people','POST',{name:'  '}), e => e.status === 422);
+ await assert.rejects(f.req('people','POST',{name:'Invalid email',email:'missing-domain'}), e => e.status === 422);
+ await assert.rejects(f.req('people','POST',{name:'Duplicate',email:'STAFF@example.test'}), /unique/i);
+ await assert.rejects(f.req('people','POST',{name:'Duplicate Discord',discord_id:'123456789012345678'}), /unique/i);
+ const original = (await f.req()).models.find(m => m.id === model);
+ await assert.rejects(f.req('models','POST',{name:original.name}), /unique/i);
+ await f.req('people/'+person,'PUT',{revision:1,name:'Renamed Analyst',email:'staff@example.test'});
+ assert.equal((await f.req('state','GET',null,staff)).me.person,person);
+ await f.req('models/'+model,'PUT',{revision:original.revision,name:'Renamed Model'});
+ const detail = await f.req('shifts/'+shift,'GET',null,staff);
+ assert.equal(detail.employee,'Renamed Analyst');
+ assert.equal(detail.model_name,'Renamed Model');
+ await f.req('people/'+person,'PUT',{revision:2,name:'Renamed Analyst',email:'staff@example.test',active:false});
+ await assert.rejects(f.req('state','GET',null,staff), e => e.status === 403);
+ assert.equal((await f.req('shifts/'+shift)).person, person);
+});
+
+test('early and on-time arrival boundaries, invalid intervals and the autumn clock change', async (t) => {
+ for (const offset of [-30,0,5]) {
+   const f = fixture();
+   t.after(() => f.raw.close());
+   const { shift } = await f.prepare();
+   f.set(f.base - 31 * minute);
+   await assert.rejects(f.req('clock/in','POST',{},staff),e => e.status === 409);
+   await assert.rejects(f.req('clock/out','POST',{},staff),e => e.status === 409);
+   f.set(f.base + offset * minute);
+   await f.req('clock/in','POST',{shift_id:shift},staff);
+   const row = await f.req('shifts/'+shift,'GET',null,staff);
+   assert.equal(row.arrival,'ON TIME');
+   assert.equal(row.clock_in,f.base + offset * minute);
+ }
+ assert.throws(() => interval('2026-12-01','12:00','12:00'));
+ assert.throws(() => interval('2026-02-30','12:00','13:00'));
+ const [start,end] = interval('2026-10-24','22:00','06:00');
+ assert.equal(end-start, 9 * 60 * minute);
+});
