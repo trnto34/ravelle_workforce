@@ -216,8 +216,7 @@ export function RevenueAnalytics(p) {
                       : names.model}
                 </h2>
                 <p>
-                  Approved revenue by shift start date in Sarajevo, including
-                  approved sample-account submissions.
+                  Approved revenue by shift start date in Europe/Sarajevo.
                 </p>
               </div>
               <div className="rev-export">

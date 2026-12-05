@@ -190,7 +190,7 @@ function App() {
                 }
                 target="_top"
               >
-                Sign in with ChatGPT
+                Sign in to RAVELLE
               </a>
             ) : (
               <button onClick={() => load().catch((e) => error(e.message))}>

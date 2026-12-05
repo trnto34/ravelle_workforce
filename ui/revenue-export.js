@@ -36,7 +36,7 @@ function sections(r, f) {
         ['Approval status', r.status],
         [
           'Reporting basis',
-          'Approved revenue by shift start date in Europe/Sarajevo. Includes approved sample-account submissions.',
+          'Approved revenue by shift start date in Europe/Sarajevo.',
         ],
       ],
     ],

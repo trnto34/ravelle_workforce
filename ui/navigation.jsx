@@ -95,6 +95,7 @@ export function Navigation({ items, name, me, pending, nav, mobile, close }) {
         ))}
       </nav>
       <div className="sidebottom">
+        {me.manageAccounts && <a className="rolelink" href="/account/approvals">Account approvals</a>}
         {me.owner && (employee || me.demoAccess) && (
           <a
             className="rolelink"
@@ -111,7 +112,7 @@ export function Navigation({ items, name, me, pending, nav, mobile, close }) {
           <Avatar name={account} />
           <div className="account-text">
             <strong>{account}</strong>
-            <small>{employee ? 'Employee account' : 'Workspace owner'}</small>
+            <small>{employee ? 'Employee account' : me.owner ? 'Workspace owner' : 'Administrator'}</small>
           </div>
           <a
             className="icon logout"

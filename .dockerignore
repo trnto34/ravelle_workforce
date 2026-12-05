@@ -1,0 +1,14 @@
+**
+!package.json
+!package-lock.json
+!scripts/
+!scripts/build.mjs
+!src/
+!src/**
+src/generated-assets.js
+!ui/
+!ui/**
+!.openai/
+!.openai/hosting.json
+!server/
+!server/**

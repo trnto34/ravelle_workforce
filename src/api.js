@@ -9,7 +9,8 @@ import {importSchedule} from './imports.js';
 async function identity(req,env){
  const h=req.headers,db=env.DB,email=(h.get('oai-authenticated-user-email')||'').trim().toLowerCase(),sub=h.get('oai-authenticated-user-id');
  const service=env.RAVELLE_SERVICE_KEY&&h.get('authorization')==='Bearer '+env.RAVELLE_SERVICE_KEY;
- const owner=!!(sub&&email&&email===String(env.RAVELLE_OWNER_EMAIL||'').toLowerCase());
+ const owner=env.accountRole ? env.accountRole==='owner' : !!(sub&&email&&email===String(env.RAVELLE_OWNER_EMAIL||'').toLowerCase());
+ if(sub&&env.accountRole==='admin')return {role:'admin',person:null,name:'Administrator',actor:email,owner:false};
  if(!service&&!sub)fail(401,'Sign in with your invited account.');
  if(owner||service){
   const who=service?'Ravelle integration':email;
@@ -17,10 +18,10 @@ async function identity(req,env){
   if(discordId){const p=await one(db,'SELECT id,name FROM people WHERE discord_id=? AND active=1',discordId);if(!p)fail(403,'Unknown or inactive Discord employee.');return {role:'employee',person:p.id,name:p.name,actor:who,owner:false}}
   if(h.get('x-ravelle-view')==='employee' && env.RAVELLE_DEMO_MODE!=='true')fail(403,'Sample employee access is disabled in production.');
   if(h.get('x-ravelle-view')==='employee')return {role:'employee',person:sampleEmployee,name:'Lena Hart',actor:who+' · sample employee',owner:true};
-  return {role:'admin',person:null,name:owner?'Administrator':'Integration',actor:who,owner:true,demoAccess:env.RAVELLE_DEMO_MODE==='true'};
+  return {role:'admin',person:null,name:owner?'Administrator':'Integration',actor:who,owner:true,manageAccounts:env.accountRole==='owner',demoAccess:env.RAVELLE_DEMO_MODE==='true'};
  }
  let p=await one(db,'SELECT * FROM people WHERE subject=?',sub);
- if(!p&&email){
+ if(!p&&email&&!env.accountRole){
   await stmt(db,'UPDATE people SET subject=? WHERE email=? AND subject IS NULL AND active=1',sub,email).run();
   p=await one(db,'SELECT * FROM people WHERE subject=?',sub);
  }
@@ -39,7 +40,7 @@ export async function handleApi(req,env,now=Date.now()){
   if(!admin)fail(403,'Administrator access required.');
   const tables=['bootstrap','config','events','write_guard','imports','models','people','shifts',
    'correction_requests','revenue_audit','revenue_submissions','revenue_write_windows'];
-  const schema=await one(db,`SELECT count(*) AS installed FROM sqlite_master
+  const schema=db.tableCount ? {installed:await db.tableCount(tables)} : await one(db,`SELECT count(*) AS installed FROM sqlite_master
    WHERE type='table' AND name IN (${tables.map(()=>'?').join(',')})`,...tables);
   if(schema?.installed!==tables.length)fail(503,'The managed database migrations are incomplete.');
   if(!env.EVIDENCE)fail(503,'Screenshot storage is unavailable.');
@@ -108,6 +109,7 @@ export async function handleApi(req,env,now=Date.now()){
   const active=b.active===false?0:1;
   if(method==='POST'){const key=crypto.randomUUID();await stmt(db,'INSERT INTO people(id,name,email,discord,discord_id,active) VALUES(?,?,?,?,?,?)',key,name,email,discord,did,active).run();return {id:key}}
   const old=await one(db,'SELECT * FROM people WHERE id=?',id);if(!old)fail(404,'Employee not found.');
+  if(env.accountRole&&old.subject&&old.email!==email)fail(409,'A linked account must retain its verified email address.');
   if(env.RAVELLE_DEMO_MODE==='true'&&id===sampleEmployee&&!active)fail(422,'The sample login stays available for testing.');
   const statements=[guard(db,'EXISTS(SELECT 1 FROM people WHERE id=? AND revision=?)',id,b.revision??-1)];
   if(!active)statements.push(guard(db,'NOT EXISTS(SELECT 1 FROM shifts WHERE person=? AND clock_in IS NOT NULL AND clock_out IS NULL)',id));

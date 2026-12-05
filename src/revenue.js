@@ -4,7 +4,7 @@ import { revenueReport } from './revenue-report.js';
 export const imageLimit = 4 * 1024 * 1024;
 const maxBody = Math.ceil(imageLimit / 3) * 4 + 10000;
 const states = ['pending', 'approved', 'rejected'];
-const baseSelect = `SELECT r.id,r.shift,r.person,r.model,r.shift_start,r.cents,r.description,r.created,r.updated,r.status,r.reason,r.revision,r.reviewed,r.reviewer,1 AS has_evidence,p.name AS employee,m.name AS model_name,(p.sample OR s.sample) AS sample FROM revenue_submissions r JOIN people p ON p.id=r.person JOIN models m ON m.id=r.model JOIN shifts s ON s.id=r.shift`;
+const baseSelect = `SELECT r.id,r.shift,r.person,r.model,r.shift_start,r.cents,r.description,r.created,r.updated,r.status,r.reason,r.revision,r.reviewed,r.reviewer,1 AS has_evidence,p.name AS employee,m.name AS model_name,CASE WHEN p.sample=1 OR s.sample=1 THEN 1 ELSE 0 END AS sample FROM revenue_submissions r JOIN people p ON p.id=r.person JOIN models m ON m.id=r.model JOIN shifts s ON s.id=r.shift`;
 
 function amount(input) {
   const s = String(input ?? '').trim();
@@ -148,8 +148,8 @@ async function updateEmployee({ db, env, req, me, now, id, row, actorId }) {
   const slot=Math.floor(now/60000);
   const budget=await one(db,`INSERT INTO revenue_write_windows(person,minute,attempts) VALUES(?,?,1)
     ON CONFLICT(person) DO UPDATE SET minute=excluded.minute,
-      attempts=CASE WHEN minute=excluded.minute THEN attempts+1 ELSE 1 END
-    WHERE minute<excluded.minute OR (minute=excluded.minute AND attempts<30)
+      attempts=CASE WHEN revenue_write_windows.minute=excluded.minute THEN revenue_write_windows.attempts+1 ELSE 1 END
+    WHERE revenue_write_windows.minute<excluded.minute OR (revenue_write_windows.minute=excluded.minute AND revenue_write_windows.attempts<30)
     RETURNING attempts`,me.person,slot);
   if(!budget)fail(429,'Too many revenue submissions. Try again in a minute.');
   const f = await readJSON(req,maxBody);
@@ -187,7 +187,7 @@ async function updateEmployee({ db, env, req, me, now, id, row, actorId }) {
     if (!env.EVIDENCE) fail(503, 'Screenshot storage is unavailable.');
     next.evidence_key = 'revenue/' + id + '/' + crypto.randomUUID();
     next.mime = f.screenshot.type;
-    await env.EVIDENCE.put(next.evidence_key, bytes, {
+    if(!env.EVIDENCE.insertStatement)await env.EVIDENCE.put(next.evidence_key, bytes, {
       httpMetadata: { contentType: next.mime },
     });
   }
@@ -200,6 +200,7 @@ async function updateEmployee({ db, env, req, me, now, id, row, actorId }) {
       s.model,
     ),
   ];
+  if(bytes && env.EVIDENCE.insertStatement)statements.push(env.EVIDENCE.insertStatement(next.evidence_key,bytes,next.mime));
   if (row) {
     statements.push(
       guard(
@@ -253,10 +254,10 @@ async function updateEmployee({ db, env, req, me, now, id, row, actorId }) {
   try {
     await db.batch(statements);
   } catch (e) {
-    if (bytes) {
+    if (bytes && !env.EVIDENCE.insertStatement) {
       // A constraint error confirms the atomic batch failed. A transport error
       // can leave the commit outcome unknown, including after a later revision.
-      const rolledBack = (Number.isInteger(e?.errcode) && (e.errcode & 255) === 19) ||
+      const rolledBack = /^23/.test(e?.code || "") || (Number.isInteger(e?.errcode) && (e.errcode & 255) === 19) ||
         /\bSQLITE_CONSTRAINT(?:_[A-Z]+)*\b/.test(e?.cause?.message ?? e?.message ?? '');
       if (rolledBack) {
         try {
