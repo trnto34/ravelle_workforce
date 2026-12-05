@@ -1,5 +1,7 @@
 # Production readiness review · 2 December 2026
 
+This report records the 2 December review. The subsequent [owner classification](backup-and-recovery.md) confirms the listed test records, and [Railway staging](railway-staging.md) describes the new hosting target.
+
 **NOT READY FOR PRODUCTION.** The release candidate builds and passes the checks below. The existing private Site still holds mixed development and manually entered records. The release gate is data classification, verified off-workspace recovery of both storage systems, and an acceptance run with real invited accounts. This review did not release code to Sites or change production records, environment variables, access rules, or DNS.
 
 ## Architecture and inventory
